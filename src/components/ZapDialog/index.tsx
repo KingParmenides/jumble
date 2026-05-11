@@ -15,6 +15,8 @@ import {
 } from '@/components/ui/drawer'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { formatError } from '@/lib/error'
+import { formatAmount } from '@/lib/lightning'
 import { useNostr } from '@/providers/NostrProvider'
 import { useScreenSize } from '@/providers/ScreenSizeProvider'
 import { useZap } from '@/providers/ZapProvider'
@@ -141,6 +143,7 @@ function ZapDialogContent({
   const [comment, setComment] = useState(defaultComment ?? defaultZapComment)
   const isSelfZap = useMemo(() => pubkey === recipient, [pubkey, recipient])
   const [zapping, setZapping] = useState(false)
+  const mountedRef = useRef(true)
   const presetAmounts = useMemo(() => {
     if (i18n.language.startsWith('zh')) {
       return [
@@ -175,26 +178,41 @@ function ZapDialogContent({
     ]
   }, [i18n.language])
 
+  useEffect(() => {
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
   const handleZap = async () => {
+    let zapToastId: string | number | undefined
     try {
       if (!pubkey) {
         throw new Error('You need to be logged in to zap')
       }
       setZapping(true)
+      zapToastId = toast.loading(t('Zapping {{amount}} sats...', { amount: formatAmount(sats) }))
       const zapResult = await lightning.zap(pubkey, event ?? recipient, sats, comment, () =>
         setOpen(false)
       )
       // user canceled
       if (!zapResult) {
+        toast.info(t('Zap cancelled'), { id: zapToastId })
         return
       }
       if (event) {
         stuffStatsService.addZap(pubkey, event.id, zapResult.invoice, sats, comment)
       }
+      toast.success(t('Zap sent'), { id: zapToastId })
     } catch (error) {
-      toast.error(`${t('Zap failed')}: ${(error as Error).message}`)
+      toast.error(`${t('Zap failed')}: ${formatError(error).join('; ')}`, {
+        id: zapToastId,
+        duration: 10_000
+      })
     } finally {
-      setZapping(false)
+      if (mountedRef.current) {
+        setZapping(false)
+      }
     }
   }
 

@@ -1,7 +1,8 @@
 import { LONG_PRESS_THRESHOLD } from '@/constants'
 import { useStuffStatsById } from '@/hooks/useStuffStatsById'
 import { useStuff } from '@/hooks/useStuff'
-import { getLightningAddressFromProfile } from '@/lib/lightning'
+import { formatError } from '@/lib/error'
+import { formatAmount, getLightningAddressFromProfile } from '@/lib/lightning'
 import { cn } from '@/lib/utils'
 import { useNostr } from '@/providers/NostrProvider'
 import { useZap } from '@/providers/ZapProvider'
@@ -33,6 +34,13 @@ export default function ZapButton({ stuff }: { stuff: Event | string }) {
   const [disable, setDisable] = useState(true)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isLongPressRef = useRef(false)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   useEffect(() => {
     if (!event) {
@@ -48,6 +56,7 @@ export default function ZapButton({ stuff }: { stuff: Event | string }) {
   }, [event])
 
   const handleZap = async () => {
+    let zapToastId: string | number | undefined
     try {
       if (!pubkey) {
         throw new Error('You need to be logged in to zap')
@@ -55,9 +64,13 @@ export default function ZapButton({ stuff }: { stuff: Event | string }) {
       if (zapping || !event) return
 
       setZapping(true)
+      zapToastId = toast.loading(
+        t('Zapping {{amount}} sats...', { amount: formatAmount(defaultZapSats) })
+      )
       const zapResult = await lightning.zap(pubkey, event, defaultZapSats, defaultZapComment)
       // user canceled
       if (!zapResult) {
+        toast.info(t('Zap cancelled'), { id: zapToastId })
         return
       }
       stuffStatsService.addZap(
@@ -67,10 +80,16 @@ export default function ZapButton({ stuff }: { stuff: Event | string }) {
         defaultZapSats,
         defaultZapComment
       )
+      toast.success(t('Zap sent'), { id: zapToastId })
     } catch (error) {
-      toast.error(`${t('Zap failed')}: ${(error as Error).message}`)
+      toast.error(`${t('Zap failed')}: ${formatError(error).join('; ')}`, {
+        id: zapToastId,
+        duration: 10_000
+      })
     } finally {
-      setZapping(false)
+      if (mountedRef.current) {
+        setZapping(false)
+      }
     }
   }
 
@@ -135,7 +154,7 @@ export default function ZapButton({ stuff }: { stuff: Event | string }) {
     <>
       <button
         className={cn(
-          'flex h-full cursor-pointer select-none items-center gap-1 px-3 enabled:hover:text-yellow-400 disabled:cursor-default disabled:text-muted-foreground/40',
+          'disabled:text-muted-foreground/40 flex h-full cursor-pointer items-center gap-1 px-3 select-none enabled:hover:text-yellow-400 disabled:cursor-default',
           hasZapped ? 'text-yellow-400' : 'text-muted-foreground'
         )}
         title={t('Zap')}
@@ -166,10 +185,4 @@ export default function ZapButton({ stuff }: { stuff: Event | string }) {
       )}
     </>
   )
-}
-
-function formatAmount(amount: number) {
-  if (amount < 1000) return amount
-  if (amount < 1000000) return `${Math.round(amount / 100) / 10}k`
-  return `${Math.round(amount / 100000) / 10}M`
 }
